@@ -1,0 +1,1703 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Gorilla Facility VR</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        html, body {
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background: #090b10;
+            font-family: 'Inter', sans-serif;
+            color: #f1f5f9;
+        }
+        #game-canvas {
+            position: fixed;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            display: block;
+            z-index: 1;
+        }
+        .font-mono-tech {
+            font-family: 'JetBrains Mono', monospace;
+        }
+        .glass {
+            background: rgba(15, 20, 30, 0.72);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.14);
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+        }
+        .crosshair {
+            width: 8px;
+            height: 8px;
+            border-radius: 9999px;
+            border: 2px solid rgba(255, 255, 255, 0.85);
+            background: rgba(255, 255, 255, 0.25);
+            box-shadow: 0 0 8px rgba(0, 0, 0, 0.7);
+            transition: transform 0.12s ease, border-color 0.12s ease, background 0.12s ease;
+        }
+        .crosshair.active {
+            transform: scale(1.65);
+            border-color: #38bdf8;
+            background: rgba(56, 189, 248, 0.45);
+        }
+        @keyframes jumpscareFlash {
+            0% { background: rgba(220, 20, 40, 0.85); opacity: 1; }
+            30% { background: rgba(10, 0, 0, 0.95); opacity: 1; }
+            100% { background: rgba(0, 0, 0, 0); opacity: 0; }
+        }
+        .jumpscare-active {
+            animation: jumpscareFlash 0.85s ease-out forwards;
+        }
+        @keyframes glitchFlicker {
+            0%, 100% { opacity: 0; }
+            15% { opacity: 0.28; background: rgba(255, 0, 60, 0.18); }
+            30% { opacity: 0.08; background: rgba(0, 255, 180, 0.12); }
+            55% { opacity: 0.35; background: rgba(0, 0, 0, 0.65); }
+            75% { opacity: 0; }
+        }
+        .anomaly-flash {
+            animation: glitchFlicker 0.6s steps(4) forwards;
+        }
+    </style>
+</head>
+<body>
+    <canvas id="game-canvas"></canvas>
+
+    <!-- Jumpscare & Anomaly Fullscreen Overlays -->
+    <div id="jumpscare-overlay" class="fixed inset-0 z-40 pointer-events-none opacity-0"></div>
+    <div id="anomaly-overlay" class="fixed inset-0 z-35 pointer-events-none opacity-0"></div>
+
+    <!-- Subtle Chase Vignette -->
+    <div id="chase-vignette" class="fixed inset-0 z-10 pointer-events-none transition-opacity duration-300 opacity-0"
+         style="background: radial-gradient(circle, transparent 42%, rgba(200, 15, 35, 0.55) 100%);"></div>
+
+    <!-- Crosshair & Prompt -->
+    <div id="reticle-wrap" class="fixed inset-0 z-20 pointer-events-none flex flex-col items-center justify-center">
+        <div id="crosshair" class="crosshair"></div>
+        <div id="interact-prompt" class="mt-4 px-3.5 py-1.5 rounded-lg glass text-xs sm:text-sm font-semibold tracking-wide text-sky-200 opacity-0 transition-opacity duration-150">
+            [E] Interact
+        </div>
+    </div>
+
+    <!-- Toast Notification -->
+    <div id="toast" class="fixed top-20 left-1/2 -translate-x-1/2 z-50 px-5 py-2.5 rounded-xl glass text-sm font-semibold text-white opacity-0 pointer-events-none transition-all duration-300 -translate-y-2 border border-sky-400/40">
+        Notification
+    </div>
+
+    <!-- Top HUD -->
+    <header id="hud" class="fixed top-0 left-0 right-0 z-20 p-3 sm:p-4 flex items-start justify-between gap-2 pointer-events-none hidden">
+        <div class="flex flex-wrap items-center gap-2 pointer-events-auto">
+            <div class="glass rounded-xl px-3 py-1.5 sm:px-4 sm:py-2 flex items-center gap-2">
+                <span class="w-2.5 h-2.5 rounded-full bg-amber-400 shadow-[0_0_8px_#fbbf24]"></span>
+                <div>
+                    <div class="text-[10px] uppercase tracking-wider text-slate-400 leading-none">Coins</div>
+                    <div id="hud-coins" class="font-mono-tech text-sm sm:text-lg font-bold text-amber-300 leading-tight">0</div>
+                </div>
+            </div>
+            <div class="glass rounded-xl px-3 py-1.5 sm:px-4 sm:py-2 flex items-center gap-2">
+                <span class="w-2.5 h-2.5 rounded-full bg-fuchsia-400 shadow-[0_0_8px_#e879f9]"></span>
+                <div>
+                    <div class="text-[10px] uppercase tracking-wider text-slate-400 leading-none">Gems</div>
+                    <div id="hud-gems" class="font-mono-tech text-sm sm:text-lg font-bold text-fuchsia-300 leading-tight">0 / 5</div>
+                </div>
+            </div>
+            <div class="glass rounded-xl px-3 py-1.5 sm:px-3.5 sm:py-2 hidden sm:flex items-center gap-2">
+                <div>
+                    <div class="text-[10px] uppercase tracking-wider text-slate-400 leading-none">Lobby</div>
+                    <div id="hud-lobby" class="font-mono-tech text-xs sm:text-sm font-bold text-emerald-300 leading-tight">PUBLIC</div>
+                </div>
+            </div>
+        </div>
+
+        <div class="flex items-center gap-2 pointer-events-auto">
+            <div class="glass rounded-xl px-3 py-1.5 sm:px-3.5 sm:py-2 text-right hidden sm:block">
+                <div class="text-[10px] uppercase tracking-wider text-slate-400 leading-none">Surface</div>
+                <div id="hud-surface" class="font-mono-tech text-xs sm:text-sm font-bold text-sky-300 leading-tight uppercase">CONCRETE</div>
+            </div>
+            <button id="vr-btn" type="button" class="glass rounded-xl px-3 py-2 sm:px-4 sm:py-2.5 text-xs sm:text-sm font-bold tracking-wide text-white hover:border-sky-400 transition cursor-pointer flex items-center gap-1.5">
+                <svg class="w-4 h-4 text-sky-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M3 10a2 2 0 012-2h14a2 2 0 012 2v4a2 2 0 01-2 2h-3.5a1.5 1.5 0 01-1.3-.75l-.95-1.65a1.5 1.5 0 00-2.5 0l-.95 1.65a1.5 1.5 0 01-1.3.75H5a2 2 0 01-2-2v-4z"/>
+                </svg>
+                <span id="vr-btn-text">Enter VR</span>
+            </button>
+        </div>
+    </header>
+
+    <!-- Start Overlay -->
+    <div id="start-overlay" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md">
+        <div class="glass rounded-2xl max-w-lg w-full p-6 sm:p-8 text-center border border-white/15">
+            <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-emerald-300 text-xs font-semibold tracking-wider uppercase mb-4">
+                WebXR VR &amp; Desktop Ready
+            </div>
+            <h1 class="text-3xl sm:text-4xl font-extrabold tracking-tight text-white mb-2">
+                GORILLA <span class="text-sky-400">FACILITY</span> VR
+            </h1>
+            <p class="text-sm text-slate-300 mb-6">
+                Explore the underground facility with Gorilla Tag-style arm locomotion, mine glowing gems, upgrade gear at Bob's Store, customize at the PC, and avoid the 2 wandering monsters.
+            </p>
+            <div class="grid grid-cols-2 gap-2.5 text-left text-xs bg-slate-900/60 rounded-xl p-3.5 mb-6 border border-white/10">
+                <div><span class="font-mono-tech font-bold text-sky-300">WASD</span> Move (arm-swing)</div>
+                <div><span class="font-mono-tech font-bold text-sky-300">Mouse</span> Look around</div>
+                <div><span class="font-mono-tech font-bold text-sky-300">Space</span> Gorilla vault jump</div>
+                <div><span class="font-mono-tech font-bold text-sky-300">E / Click</span> Interact / Mine</div>
+            </div>
+            <button id="play-btn" type="button" class="w-full py-3.5 rounded-xl bg-gradient-to-r from-sky-500 to-indigo-500 hover:from-sky-400 hover:to-indigo-400 text-white font-bold text-base tracking-wide shadow-lg shadow-sky-500/25 transition active:scale-98 cursor-pointer">
+                ENTER FACILITY
+            </button>
+        </div>
+    </div>
+
+    <!-- PC Terminal Modal -->
+    <div id="pc-modal" class="fixed inset-0 z-50 hidden items-center justify-center p-4 bg-black/65 backdrop-blur-sm">
+        <div class="glass rounded-2xl max-w-md w-full p-5 sm:p-6 border border-sky-400/40 font-mono-tech">
+            <div class="flex items-center justify-between mb-4 pb-3 border-b border-white/10">
+                <div class="flex items-center gap-2">
+                    <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse"></span>
+                    <span class="text-sm font-bold text-sky-300 tracking-wider">FACILITY_OS v2.4</span>
+                </div>
+                <button id="pc-close" type="button" class="text-slate-400 hover:text-white text-lg px-2 cursor-pointer">&times;</button>
+            </div>
+
+            <div class="space-y-4 text-xs sm:text-sm">
+                <!-- 1. Name -->
+                <div>
+                    <label class="block text-slate-300 mb-1.5 uppercase tracking-wider text-[11px]">1. Player Name</label>
+                    <div class="flex gap-2">
+                        <input id="pc-name-input" type="text" maxlength="16" placeholder="MONKE_01"
+                               class="flex-1 bg-slate-900/90 border border-white/20 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-sky-400">
+                        <button id="pc-name-save" type="button" class="px-3.5 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-bold cursor-pointer">SAVE</button>
+                    </div>
+                </div>
+
+                <!-- 2. Color -->
+                <div>
+                    <label class="block text-slate-300 mb-1.5 uppercase tracking-wider text-[11px]">2. Avatar Fur Color</label>
+                    <div id="pc-color-swatches" class="flex flex-wrap gap-2 mb-2"></div>
+                    <div class="flex items-center gap-2">
+                        <input id="pc-color-picker" type="color" value="#3b82f6" class="w-9 h-8 rounded cursor-pointer bg-transparent border-0">
+                        <span class="text-slate-400 text-xs">Custom hex color</span>
+                    </div>
+                </div>
+
+                <!-- 3. Lobby Code -->
+                <div>
+                    <label class="block text-slate-300 mb-1.5 uppercase tracking-wider text-[11px]">3. Private Lobby Code</label>
+                    <div class="flex gap-2">
+                        <input id="pc-lobby-input" type="text" maxlength="10" placeholder="Enter code..."
+                               class="flex-1 bg-slate-900/90 border border-white/20 rounded-lg px-3 py-2 text-white uppercase focus:outline-none focus:border-sky-400">
+                        <button id="pc-lobby-join" type="button" class="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer">JOIN</button>
+                    </div>
+                    <p id="pc-lobby-status" class="text-[11px] text-slate-400 mt-1.5">Current: PUBLIC (Multiplayer ready)</p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Bob's Store Modal -->
+    <div id="bob-modal" class="fixed inset-0 z-50 hidden items-center justify-center p-4 bg-black/65 backdrop-blur-sm">
+        <div class="glass rounded-2xl max-w-md w-full p-5 sm:p-6 border border-amber-400/40">
+            <div class="flex items-center justify-between mb-4 pb-3 border-b border-white/10">
+                <div>
+                    <h2 class="text-lg font-extrabold text-amber-300">BOB'S GEM STORE</h2>
+                    <p class="text-xs text-slate-300">"Got shiny rocks from the mine? I pay top coin!"</p>
+                </div>
+                <button id="bob-close" type="button" class="text-slate-400 hover:text-white text-xl px-2 cursor-pointer">&times;</button>
+            </div>
+            <div class="space-y-3">
+                <div class="p-3.5 rounded-xl bg-slate-900/75 border border-white/10 flex items-center justify-between">
+                    <div>
+                        <div class="font-bold text-sm text-white">Sell All Gems</div>
+                        <div class="text-xs text-slate-400">10 coins each &bull; You have <span id="bob-gem-count" class="text-fuchsia-300 font-bold">0</span></div>
+                    </div>
+                    <button id="bob-sell-btn" type="button" class="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs cursor-pointer">SELL ALL</button>
+                </div>
+
+                <div class="p-3.5 rounded-xl bg-slate-900/75 border border-sky-400/25 flex items-center justify-between">
+                    <div>
+                        <div class="font-bold text-sm text-sky-300">Blue Plastic Bag</div>
+                        <div class="text-xs text-slate-400">Carry up to 20 gems instead of 5</div>
+                    </div>
+                    <button id="bob-bag-btn" type="button" class="px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-bold text-xs cursor-pointer">200 COINS</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Hat Shop Modal -->
+    <div id="hat-modal" class="fixed inset-0 z-50 hidden items-center justify-center p-4 bg-black/65 backdrop-blur-sm">
+        <div class="glass rounded-2xl max-w-md w-full p-5 sm:p-6 border border-fuchsia-400/40">
+            <div class="flex items-center justify-between mb-4 pb-3 border-b border-white/10">
+                <div>
+                    <h2 class="text-lg font-extrabold text-fuchsia-300">COSMETICS &amp; HATS</h2>
+                    <p class="text-xs text-slate-300">300 Coins each &bull; Equips immediately</p>
+                </div>
+                <button id="hat-close" type="button" class="text-slate-400 hover:text-white text-xl px-2 cursor-pointer">&times;</button>
+            </div>
+            <div id="hat-list" class="grid grid-cols-2 gap-3"></div>
+        </div>
+    </div>
+
+    <script>
+    (function () {
+        'use strict';
+
+        // ============================================================
+        // 1. STATE & CONSTANTS
+        // ============================================================
+        const state = {
+            started: false,
+            modalOpen: false,
+            pointerLocked: false,
+            vrActive: false,
+            playerName: 'MONKE_01',
+            playerColor: '#3b82f6',
+            lobbyCode: 'PUBLIC',
+            anomalyMode: false,
+            nextAnomalyTime: 0,
+            coins: 0,
+            gems: 0,
+            maxGems: 5,
+            hasBag: false,
+            hasPickaxe: false,
+            ownedHats: {},
+            equippedHat: null,
+            surface: 'concrete',
+            inLobby: true,
+            chased: false,
+            pickaxeSwing: 0,
+            stepPhase: 0,
+            lastStepSign: 1,
+            lastHitTime: 0
+        };
+
+        const LOBBY_MIN_Z = -12; // z > -12 is Safe Lobby (monsters cannot enter)
+        const HATS = [
+            { id: 'tophat', name: 'Top Hat', price: 300, color: '#111827' },
+            { id: 'santa', name: 'Santa Hat', price: 300, color: '#dc2626' },
+            { id: 'hardhat', name: 'Miner Hard Hat', price: 300, color: '#facc15' },
+            { id: 'wizard', name: 'Wizard Hat', price: 300, color: '#7c3aed' }
+        ];
+        const COLOR_SWATCHES = ['#3b82f6', '#ef4444', '#22c55e', '#f59e0b', '#a855f7', '#ec4899', '#14b8a6', '#f8fafc', '#1e293b'];
+
+        // ============================================================
+        // 2. AUDIO ENGINE (Procedural Material-Based Sounds)
+        // ============================================================
+        let audioCtx = null;
+        let noiseBuffer = null;
+
+        function initAudio() {
+            if (!audioCtx) {
+                const AC = window.AudioContext || window.webkitAudioContext;
+                if (!AC) return;
+                audioCtx = new AC();
+                // Create reusable white noise buffer
+                const len = audioCtx.sampleRate * 1.0;
+                noiseBuffer = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+                const data = noiseBuffer.getChannelData(0);
+                for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+            }
+            if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+        }
+
+        function playFootstep(material) {
+            if (!audioCtx || !noiseBuffer) return;
+            const now = audioCtx.currentTime;
+            const src = audioCtx.createBufferSource();
+            src.buffer = noiseBuffer;
+
+            const filter = audioCtx.createBiquadFilter();
+            const gain = audioCtx.createGain();
+            const osc = audioCtx.createOscillator();
+            const oscGain = audioCtx.createGain();
+
+            if (material === 'metal') {
+                filter.type = 'bandpass';
+                filter.frequency.setValueAtTime(1100 + Math.random() * 350, now);
+                filter.Q.setValueAtTime(4.5, now);
+                gain.gain.setValueAtTime(0.09, now);
+                gain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+
+                osc.type = 'triangle';
+                osc.frequency.setValueAtTime(280 + Math.random() * 80, now);
+                osc.frequency.exponentialRampToValueAtTime(110, now + 0.11);
+                oscGain.gain.setValueAtTime(0.07, now);
+                oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+            } else if (material === 'rock') {
+                filter.type = 'bandpass';
+                filter.frequency.setValueAtTime(520 + Math.random() * 200, now);
+                filter.Q.setValueAtTime(1.2, now);
+                gain.gain.setValueAtTime(0.11, now);
+                gain.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(130 + Math.random() * 25, now);
+                osc.frequency.exponentialRampToValueAtTime(55, now + 0.08);
+                oscGain.gain.setValueAtTime(0.08, now);
+                oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+            } else if (material === 'wood') {
+                filter.type = 'lowpass';
+                filter.frequency.setValueAtTime(750 + Math.random() * 150, now);
+                gain.gain.setValueAtTime(0.06, now);
+                gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(190 + Math.random() * 40, now);
+                osc.frequency.exponentialRampToValueAtTime(75, now + 0.075);
+                oscGain.gain.setValueAtTime(0.12, now);
+                oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+            } else {
+                // Concrete / Lobby thud
+                filter.type = 'lowpass';
+                filter.frequency.setValueAtTime(380 + Math.random() * 100, now);
+                gain.gain.setValueAtTime(0.07, now);
+                gain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(115 + Math.random() * 20, now);
+                osc.frequency.exponentialRampToValueAtTime(48, now + 0.09);
+                oscGain.gain.setValueAtTime(0.11, now);
+                oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.095);
+            }
+
+            src.connect(filter);
+            filter.connect(gain);
+            gain.connect(audioCtx.destination);
+            src.start(now);
+            src.stop(now + 0.16);
+
+            osc.connect(oscGain);
+            oscGain.connect(audioCtx.destination);
+            osc.start(now);
+            osc.stop(now + 0.14);
+        }
+
+        function playPickaxeClink() {
+            if (!audioCtx) return;
+            const now = audioCtx.currentTime;
+            [1850, 2740].forEach((freq, idx) => {
+                const osc = audioCtx.createOscillator();
+                const g = audioCtx.createGain();
+                osc.type = idx === 0 ? 'triangle' : 'sine';
+                osc.frequency.setValueAtTime(freq + Math.random() * 180, now);
+                osc.frequency.exponentialRampToValueAtTime(freq * 0.72, now + 0.18);
+                g.gain.setValueAtTime(0.12, now);
+                g.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+                osc.connect(g);
+                g.connect(audioCtx.destination);
+                osc.start(now);
+                osc.stop(now + 0.24);
+            });
+        }
+
+        function playGemChime() {
+            if (!audioCtx) return;
+            const now = audioCtx.currentTime;
+            [587.33, 880, 1174.66].forEach((freq, i) => {
+                const osc = audioCtx.createOscillator();
+                const g = audioCtx.createGain();
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(freq, now + i * 0.055);
+                g.gain.setValueAtTime(0.09, now + i * 0.055);
+                g.gain.exponentialRampToValueAtTime(0.001, now + i * 0.055 + 0.28);
+                osc.connect(g);
+                g.connect(audioCtx.destination);
+                osc.start(now + i * 0.055);
+                osc.stop(now + i * 0.055 + 0.3);
+            });
+        }
+
+        function playCoinSound() {
+            if (!audioCtx) return;
+            const now = audioCtx.currentTime;
+            [987.77, 1318.51].forEach((f, i) => {
+                const osc = audioCtx.createOscillator();
+                const g = audioCtx.createGain();
+                osc.type = 'square';
+                osc.frequency.setValueAtTime(f, now + i * 0.06);
+                g.gain.setValueAtTime(0.06, now + i * 0.06);
+                g.gain.exponentialRampToValueAtTime(0.001, now + i * 0.06 + 0.22);
+                osc.connect(g);
+                g.connect(audioCtx.destination);
+                osc.start(now + i * 0.06);
+                osc.stop(now + i * 0.06 + 0.24);
+            });
+        }
+
+        function playMonsterRoar() {
+            if (!audioCtx) return;
+            const now = audioCtx.currentTime;
+            const osc = audioCtx.createOscillator();
+            const g = audioCtx.createGain();
+            osc.type = 'sawtooth';
+            osc.frequency.setValueAtTime(110, now);
+            osc.frequency.exponentialRampToValueAtTime(42, now + 0.65);
+            const f = audioCtx.createBiquadFilter();
+            f.type = 'lowpass';
+            f.frequency.setValueAtTime(420, now);
+            g.gain.setValueAtTime(0.18, now);
+            g.gain.exponentialRampToValueAtTime(0.001, now + 0.7);
+            osc.connect(f);
+            f.connect(g);
+            g.connect(audioCtx.destination);
+            osc.start(now);
+            osc.stop(now + 0.72);
+        }
+
+        function playAnomalyGlitch() {
+            if (!audioCtx) return;
+            const now = audioCtx.currentTime;
+            const osc = audioCtx.createOscillator();
+            const g = audioCtx.createGain();
+            osc.type = 'sawtooth';
+            osc.frequency.setValueAtTime(62, now);
+            osc.frequency.linearRampToValueAtTime(48, now + 0.45);
+            g.gain.setValueAtTime(0.12, now);
+            g.gain.exponentialRampToValueAtTime(0.001, now + 0.55);
+            osc.connect(g);
+            g.connect(audioCtx.destination);
+            osc.start(now);
+            osc.stop(now + 0.6);
+        }
+
+        // ============================================================
+        // 3. PROCEDURAL CANVAS TEXTURES
+        // ============================================================
+        function makeCanvasTexture(drawFn, repeatX = 1, repeatY = 1) {
+            const c = document.createElement('canvas');
+            c.width = 256;
+            c.height = 256;
+            const ctx = c.getContext('2d');
+            drawFn(ctx, 256, 256);
+            const tex = new THREE.CanvasTexture(c);
+            tex.wrapS = THREE.RepeatWrapping;
+            tex.wrapT = THREE.RepeatWrapping;
+            tex.repeat.set(repeatX, repeatY);
+            return tex;
+        }
+
+        function createTextures() {
+            const concrete = makeCanvasTexture((ctx, w, h) => {
+                ctx.fillStyle = '#525866';
+                ctx.fillRect(0, 0, w, h);
+                for (let i = 0; i < 2500; i++) {
+                    const v = 65 + Math.floor(Math.random() * 35);
+                    ctx.fillStyle = `rgb(${v},${v + 2},${v + 6})`;
+                    ctx.fillRect(Math.random() * w, Math.random() * h, 2, 2);
+                }
+                ctx.strokeStyle = 'rgba(20,24,30,0.35)';
+                ctx.lineWidth = 3;
+                ctx.strokeRect(2, 2, w - 4, h - 4);
+                ctx.beginPath(); ctx.moveTo(0, h / 2); ctx.lineTo(w, h / 2); ctx.stroke();
+            }, 6, 6);
+
+            const metalGrate = makeCanvasTexture((ctx, w, h) => {
+                ctx.fillStyle = '#1f2630';
+                ctx.fillRect(0, 0, w, h);
+                ctx.strokeStyle = '#475569';
+                ctx.lineWidth = 5;
+                for (let x = 0; x <= w; x += 32) {
+                    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke();
+                }
+                for (let y = 0; y <= h; y += 32) {
+                    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
+                }
+                ctx.fillStyle = '#64748b';
+                for (let x = 16; x < w; x += 32) {
+                    for (let y = 16; y < h; y += 32) {
+                        ctx.fillRect(x - 3, y - 3, 6, 6);
+                    }
+                }
+            }, 10, 10);
+
+            const wood = makeCanvasTexture((ctx, w, h) => {
+                ctx.fillStyle = '#6b4226';
+                ctx.fillRect(0, 0, w, h);
+                for (let y = 0; y < h; y += 32) {
+                    ctx.fillStyle = y % 64 === 0 ? '#73482b' : '#5e3820';
+                    ctx.fillRect(0, y, w, 30);
+                    ctx.fillStyle = '#3b2112';
+                    ctx.fillRect(0, y + 30, w, 2);
+                }
+                for (let i = 0; i < 600; i++) {
+                    ctx.fillStyle = 'rgba(40,20,10,0.18)';
+                    ctx.fillRect(Math.random() * w, Math.random() * h, 18, 1);
+                }
+            }, 3, 3);
+
+            const rock = makeCanvasTexture((ctx, w, h) => {
+                ctx.fillStyle = '#3b3736';
+                ctx.fillRect(0, 0, w, h);
+                for (let i = 0; i < 1200; i++) {
+                    const v = 40 + Math.floor(Math.random() * 48);
+                    ctx.fillStyle = `rgb(${v},${v - 2},${v - 3})`;
+                    ctx.fillRect(Math.random() * w, Math.random() * h, 4 + Math.random() * 8, 4 + Math.random() * 8);
+                }
+            }, 5, 5);
+
+            const hazard = makeCanvasTexture((ctx, w, h) => {
+                ctx.fillStyle = '#facc15';
+                ctx.fillRect(0, 0, w, h);
+                ctx.fillStyle = '#18181b';
+                for (let x = -h; x < w + h; x += 48) {
+                    ctx.beginPath();
+                    ctx.moveTo(x, 0); ctx.lineTo(x + 24, 0);
+                    ctx.lineTo(x + 24 - h, h); ctx.lineTo(x - h, h);
+                    ctx.closePath(); ctx.fill();
+                }
+            }, 4, 1);
+
+            const pcScreen = makeCanvasTexture((ctx, w, h) => {
+                ctx.fillStyle = '#071321';
+                ctx.fillRect(0, 0, w, h);
+                ctx.strokeStyle = '#38bdf8';
+                ctx.lineWidth = 4;
+                ctx.strokeRect(8, 8, w - 16, h - 16);
+                ctx.fillStyle = '#38bdf8';
+                ctx.font = 'bold 20px monospace';
+                ctx.fillText('FACILITY_OS v2.4', 24, 48);
+                ctx.fillStyle = '#94a3b8';
+                ctx.font = '15px monospace';
+                ctx.fillText('> 1. NAME TAG', 28, 92);
+                ctx.fillText('> 2. AVATAR COLOR', 28, 128);
+                ctx.fillText('> 3. LOBBY CODE', 28, 164);
+                ctx.fillStyle = '#4ade80';
+                ctx.fillText('[PRESS E TO USE]', 28, 215);
+            });
+
+            return { concrete, metalGrate, wood, rock, hazard, pcScreen };
+        }
+
+        // ============================================================
+        // 4. THREE.JS SCENE SETUP
+        // ============================================================
+        const canvas = document.getElementById('game-canvas');
+        const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        renderer.xr.enabled = true;
+
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x0b0f17);
+        scene.fog = new THREE.FogExp2(0x0b0f17, 0.022);
+
+        const textures = createTextures();
+
+        // Player Rig (for VR & Desktop locomotion)
+        const playerRig = new THREE.Group();
+        playerRig.position.set(0, 0, 4);
+        scene.add(playerRig);
+
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.08, 140);
+        camera.position.set(0, 1.55, 0);
+        playerRig.add(camera);
+
+        // Lights
+        const hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x1e293b, 0.55);
+        scene.add(hemiLight);
+
+        const lobbyLight = new THREE.PointLight(0xffedd5, 1.35, 34);
+        lobbyLight.position.set(0, 5.2, 0);
+        scene.add(lobbyLight);
+
+        // Flickering facility lights
+        const facilityLights = [];
+        function addFacilityLight(x, y, z, color = 0xbae6fd, intensity = 1.0, dist = 24) {
+            const l = new THREE.PointLight(color, intensity, dist);
+            l.position.set(x, y, z);
+            scene.add(l);
+            facilityLights.push({ light: l, base: intensity, phase: Math.random() * 10 });
+            const bulb = new THREE.Mesh(
+                new THREE.BoxGeometry(1.4, 0.12, 0.35),
+                new THREE.MeshBasicMaterial({ color })
+            );
+            bulb.position.set(x, y + 0.18, z);
+            scene.add(bulb);
+        }
+
+        // ============================================================
+        // 5. COLLIDERS & WORLD BUILDER
+        // ============================================================
+        const colliders = []; // AABBs { minX, maxX, minZ, maxZ }
+        const interactables = []; // { mesh, label, action, pos, radius }
+        const surfaceZones = []; // { minX, maxX, minZ, maxZ, type }
+
+        function addBoxWall(x, y, z, w, h, d, mat, collide = true) {
+            const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+            mesh.position.set(x, y, z);
+            mesh.receiveShadow = true;
+            mesh.castShadow = true;
+            scene.add(mesh);
+            if (collide) {
+                colliders.push({
+                    minX: x - w / 2, maxX: x + w / 2,
+                    minZ: z - d / 2, maxZ: z + d / 2
+                });
+            }
+            return mesh;
+        }
+
+        const matConcrete = new THREE.MeshStandardMaterial({ map: textures.concrete, roughness: 0.9, metalness: 0.05 });
+        const matConcreteWall = new THREE.MeshStandardMaterial({ map: textures.concrete, color: 0x9ca3af, roughness: 0.95 });
+        const matMetal = new THREE.MeshStandardMaterial({ map: textures.metalGrate, roughness: 0.45, metalness: 0.72 });
+        const matWood = new THREE.MeshStandardMaterial({ map: textures.wood, roughness: 0.78 });
+        const matRock = new THREE.MeshStandardMaterial({ map: textures.rock, roughness: 0.98 });
+        const matHazard = new THREE.MeshStandardMaterial({ map: textures.hazard, roughness: 0.6 });
+        const matPipe = new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.8, roughness: 0.35 });
+
+        // --- SAFE LOBBY (x: -14..14, z: -12..12) ---
+        const lobbyFloor = new THREE.Mesh(new THREE.PlaneGeometry(28, 24), matConcrete);
+        lobbyFloor.rotation.x = -Math.PI / 2;
+        lobbyFloor.receiveShadow = true;
+        scene.add(lobbyFloor);
+        const lobbyCeiling = new THREE.Mesh(new THREE.PlaneGeometry(28, 24), matConcreteWall);
+        lobbyCeiling.rotation.x = Math.PI / 2;
+        lobbyCeiling.position.set(0, 6, 0);
+        scene.add(lobbyCeiling);
+
+        // Lobby Walls with doorway at x: -3..3, z: -12
+        addBoxWall(0, 3, 12, 28, 6, 0.8, matConcreteWall);
+        addBoxWall(-14, 3, 0, 0.8, 6, 24, matConcreteWall);
+        addBoxWall(14, 3, 0, 0.8, 6, 24, matConcreteWall);
+        addBoxWall(-8.5, 3, -12, 11, 6, 0.8, matConcreteWall);
+        addBoxWall(8.5, 3, -12, 11, 6, 0.8, matConcreteWall);
+        addBoxWall(0, 4.9, -12, 6, 2.2, 0.8, matConcreteWall, false);
+
+        // Hazard Threshold between Safe Lobby and Facility
+        const threshold = new THREE.Mesh(new THREE.BoxGeometry(6, 0.05, 1.1), matHazard);
+        threshold.position.set(0, 0.025, -12);
+        scene.add(threshold);
+
+        // Sign above Lobby Exit
+        const signCanvas = document.createElement('canvas');
+        signCanvas.width = 512; signCanvas.height = 128;
+        const sctx = signCanvas.getContext('2d');
+        sctx.fillStyle = '#0f172a'; sctx.fillRect(0, 0, 512, 128);
+        sctx.fillStyle = '#facc15'; sctx.font = 'bold 46px sans-serif';
+        sctx.textAlign = 'center'; sctx.fillText('FACILITY & MINE →', 256, 78);
+        const exitSign = new THREE.Mesh(
+            new THREE.PlaneGeometry(4.2, 1.05),
+            new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(signCanvas) })
+        );
+        exitSign.position.set(0, 4.6, -11.55);
+        scene.add(exitSign);
+
+        // --- CHRISTMAS TREE in Lobby ---
+        const treeGroup = new THREE.Group();
+        treeGroup.position.set(-8, 0, -6);
+        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.42, 1.1, 8), matWood);
+        trunk.position.y = 0.55;
+        treeGroup.add(trunk);
+        [
+            { r: 2.1, h: 2.1, y: 1.9 },
+            { r: 1.6, h: 1.8, y: 3.1 },
+            { r: 1.05, h: 1.5, y: 4.15 }
+        ].forEach(layer => {
+            const cone = new THREE.Mesh(
+                new THREE.ConeGeometry(layer.r, layer.h, 10),
+                new THREE.MeshStandardMaterial({ color: 0x166534, roughness: 0.85 })
+            );
+            cone.position.y = layer.y;
+            treeGroup.add(cone);
+        });
+        // Star topper
+        const star = new THREE.Mesh(
+            new THREE.OctahedronGeometry(0.36, 0),
+            new THREE.MeshBasicMaterial({ color: 0xfde047 })
+        );
+        star.position.y = 5.1;
+        treeGroup.add(star);
+        // Glowing Ornaments / Twinkling lights
+        const ornamentColors = [0xef4444, 0x38bdf8, 0xfacc15, 0xe879f9, 0x4ade80];
+        const treeLights = [];
+        for (let i = 0; i < 20; i++) {
+            const angle = (i / 20) * Math.PI * 6;
+            const y = 1.3 + (i / 20) * 3.1;
+            const rad = 1.85 - (y - 1.3) * 0.42;
+            const orb = new THREE.Mesh(
+                new THREE.SphereGeometry(0.11, 8, 8),
+                new THREE.MeshBasicMaterial({ color: ornamentColors[i % ornamentColors.length] })
+            );
+            orb.position.set(Math.cos(angle) * rad, y, Math.sin(angle) * rad);
+            treeGroup.add(orb);
+            treeLights.push(orb);
+        }
+        scene.add(treeGroup);
+        colliders.push({ minX: -9.5, maxX: -6.5, minZ: -7.5, maxZ: -4.5 });
+
+        // --- COMPUTER TERMINAL (PC) ---
+        const pcDesk = addBoxWall(9.2, 0.55, -8.8, 3.6, 1.1, 1.4, matWood);
+        const pcMonitor = new THREE.Mesh(
+            new THREE.BoxGeometry(1.75, 1.15, 0.12),
+            new THREE.MeshStandardMaterial({ map: textures.pcScreen, emissive: 0x0ea5e9, emissiveIntensity: 0.45 })
+        );
+        pcMonitor.position.set(9.2, 1.72, -9.05);
+        scene.add(pcMonitor);
+        interactables.push({
+            pos: new THREE.Vector3(9.2, 1.5, -8.4),
+            radius: 3.1,
+            label: '[E] Use PC Terminal',
+            action: openPCModal
+        });
+
+        // --- PICKAXE PICKUP (next to PC) ---
+        function buildPickaxeMesh() {
+            const g = new THREE.Group();
+            const handle = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.032, 0.036, 0.95, 8),
+                new THREE.MeshStandardMaterial({ color: 0x7c4a21, roughness: 0.85 })
+            );
+            g.add(handle);
+            const head = new THREE.Mesh(
+                new THREE.BoxGeometry(0.62, 0.08, 0.07),
+                new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.85, roughness: 0.25 })
+            );
+            head.position.y = 0.4;
+            g.add(head);
+            const tipL = new THREE.Mesh(
+                new THREE.ConeGeometry(0.055, 0.22, 6),
+                new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.9, roughness: 0.2 })
+            );
+            tipL.rotation.z = Math.PI / 2;
+            tipL.position.set(-0.38, 0.36, 0);
+            g.add(tipL);
+            const tipR = tipL.clone();
+            tipR.rotation.z = -Math.PI / 2;
+            tipR.position.set(0.38, 0.36, 0);
+            g.add(tipR);
+            return g;
+        }
+        const worldPickaxe = buildPickaxeMesh();
+        worldPickaxe.position.set(7.1, 1.12, -8.4);
+        worldPickaxe.rotation.z = -0.35;
+        scene.add(worldPickaxe);
+
+        const pickaxeStand = addBoxWall(7.1, 0.38, -8.4, 0.7, 0.76, 0.7, matMetal);
+        const pickaxeInteract = {
+            pos: new THREE.Vector3(7.1, 1.1, -8.4),
+            radius: 2.8,
+            label: '[E] Pick up Pickaxe',
+            active: true,
+            action: () => {
+                if (state.hasPickaxe) return;
+                state.hasPickaxe = true;
+                worldPickaxe.visible = false;
+                heldPickaxe.visible = true;
+                pickaxeInteract.active = false;
+                playCoinSound();
+                showToast('Picked up Pickaxe! Head to the Mine to gather gems.');
+            }
+        };
+        interactables.push(pickaxeInteract);
+
+        // --- BOB'S STORE (Wood Floor Pad + Counter + Bob NPC) ---
+        const bobFloor = new THREE.Mesh(new THREE.BoxGeometry(7.5, 0.04, 6.5), matWood);
+        bobFloor.position.set(-9.2, 0.02, 5.2);
+        bobFloor.receiveShadow = true;
+        scene.add(bobFloor);
+        surfaceZones.push({ minX: -13, maxX: -5.4, minZ: 2.0, maxZ: 8.5, type: 'wood' });
+
+        addBoxWall(-9.2, 0.55, 4.2, 4.8, 1.1, 1.1, matWood);
+
+        // Gorilla avatar builder (used for Player, Bob NPC, and XB10 Shadow Gorilla)
+        function createGorillaModel(colorHex, withNameTag = null) {
+            const g = new THREE.Group();
+            const mat = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.75 });
+            const faceMat = new THREE.MeshStandardMaterial({ color: 0x1e1e22, roughness: 0.65 });
+
+            // Torso (armless blocky-rounded body, NO legs)
+            const torso = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.78, 0.44), mat);
+            torso.position.y = 0.72;
+            g.add(torso);
+
+            // Head
+            const head = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.5, 0.5), mat);
+            head.position.y = 1.35;
+            g.add(head);
+
+            // Face plate
+            const face = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.32, 0.08), faceMat);
+            face.position.set(0, 1.34, 0.24);
+            g.add(face);
+
+            // Chunky Arms
+            const armL = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.85, 0.24), mat);
+            armL.position.set(-0.5, 0.65, 0.14);
+            armL.rotation.x = -0.35;
+            g.add(armL);
+            const armR = armL.clone();
+            armR.position.x = 0.5;
+            g.add(armR);
+
+            // Optional floating nametag
+            if (withNameTag) {
+                const tc = document.createElement('canvas');
+                tc.width = 256; tc.height = 64;
+                const tctx = tc.getContext('2d');
+                tctx.fillStyle = 'rgba(0,0,0,0.65)';
+                tctx.fillRect(16, 8, 224, 48);
+                tctx.fillStyle = '#fde047';
+                tctx.font = 'bold 30px sans-serif';
+                tctx.textAlign = 'center';
+                tctx.fillText(withNameTag, 128, 43);
+                const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(tc) }));
+                sprite.position.set(0, 1.95, 0);
+                sprite.scale.set(1.4, 0.35, 1);
+                g.add(sprite);
+            }
+            return g;
+        }
+
+        const bobNPC = createGorillaModel('#16a34a', 'BOB');
+        bobNPC.position.set(-9.2, 0.02, 5.7);
+        bobNPC.rotation.y = Math.PI;
+        scene.add(bobNPC);
+
+        interactables.push({
+            pos: new THREE.Vector3(-9.2, 1.3, 4.2),
+            radius: 3.3,
+            label: "[E] Talk to Bob's Store",
+            action: openBobModal
+        });
+
+        // --- HAT SHOP STAND ---
+        addBoxWall(9.2, 0.5, 5.4, 4.6, 1.0, 1.4, matMetal);
+        function buildHatMesh(id) {
+            const g = new THREE.Group();
+            if (id === 'tophat') {
+                const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.04, 14), new THREE.MeshStandardMaterial({ color: 0x111827 }));
+                const top = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.36, 14), new THREE.MeshStandardMaterial({ color: 0x111827 }));
+                top.position.y = 0.2;
+                g.add(brim, top);
+            } else if (id === 'santa') {
+                const cone = new THREE.Mesh(new THREE.ConeGeometry(0.23, 0.48, 12), new THREE.MeshStandardMaterial({ color: 0xdc2626 }));
+                cone.position.y = 0.24;
+                const trim = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.055, 8, 16), new THREE.MeshStandardMaterial({ color: 0xf8fafc }));
+                trim.rotation.x = Math.PI / 2;
+                const pom = new THREE.Mesh(new THREE.SphereGeometry(0.065, 8, 8), new THREE.MeshStandardMaterial({ color: 0xf8fafc }));
+                pom.position.y = 0.5;
+                g.add(cone, trim, pom);
+            } else if (id === 'hardhat') {
+                const dome = new THREE.Mesh(new THREE.SphereGeometry(0.24, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.3 }));
+                const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.08, 0.08), new THREE.MeshBasicMaterial({ color: 0xe0f2fe }));
+                lamp.position.set(0, 0.1, 0.23);
+                g.add(dome, lamp);
+            } else {
+                const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.04, 14), new THREE.MeshStandardMaterial({ color: 0x6d28d9 }));
+                const cone = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.55, 12), new THREE.MeshStandardMaterial({ color: 0x7c3aed }));
+                cone.position.y = 0.28;
+                g.add(brim, cone);
+            }
+            return g;
+        }
+        HATS.forEach((h, i) => {
+            const hm = buildHatMesh(h.id);
+            hm.position.set(7.6 + i * 1.05, 1.15, 5.4);
+            scene.add(hm);
+        });
+        interactables.push({
+            pos: new THREE.Vector3(9.2, 1.2, 5.4),
+            radius: 3.3,
+            label: '[E] Browse Hat Shop',
+            action: openHatModal
+        });
+
+        // --- FACILITY (z: -12 to -62, x: -32 to 32) ---
+        const facFloor = new THREE.Mesh(new THREE.PlaneGeometry(64, 50), matMetal);
+        facFloor.rotation.x = -Math.PI / 2;
+        facFloor.position.set(0, 0, -37);
+        facFloor.receiveShadow = true;
+        scene.add(facFloor);
+        surfaceZones.push({ minX: -32, maxX: 32, minZ: -62, maxZ: -12, type: 'metal' });
+
+        const facCeiling = new THREE.Mesh(new THREE.PlaneGeometry(64, 50), matConcreteWall);
+        facCeiling.rotation.x = Math.PI / 2;
+        facCeiling.position.set(0, 6, -37);
+        scene.add(facCeiling);
+
+        // Outer Facility Walls
+        addBoxWall(0, 3, -62, 64, 6, 1, matConcreteWall);
+        addBoxWall(-32, 3, -37, 1, 6, 50, matConcreteWall);
+        // East wall has mine tunnel doorway at z: -38..-30
+        addBoxWall(32, 3, -21, 1, 6, 18, matConcreteWall);
+        addBoxWall(32, 3, -50, 1, 6, 24, matConcreteWall);
+        // Connect south of facility to lobby sides
+        addBoxWall(-23, 3, -12, 18, 6, 0.8, matConcreteWall);
+        addBoxWall(23, 3, -12, 18, 6, 0.8, matConcreteWall);
+
+        // Pillars & Storage Crates inside Facility
+        [
+            [-10, -24], [10, -24], [-10, -40], [10, -40],
+            [-22, -32], [22, -32], [0, -48], [-18, -50], [18, -50]
+        ].forEach(([px, pz]) => {
+            addBoxWall(px, 3, pz, 2.2, 6, 2.2, matConcreteWall);
+        });
+        addBoxWall(-16, 1.1, -20, 2.4, 2.2, 2.4, matWood);
+        addBoxWall(16, 1.1, -22, 3.0, 2.2, 2.0, matMetal);
+        addBoxWall(-24, 1.4, -44, 3.2, 2.8, 3.2, matMetal);
+
+        // Overhead pipes & flickering facility lights
+        for (let z = -18; z >= -54; z -= 12) {
+            addFacilityLight(0, 5.5, z, 0xbae6fd, 0.95, 22);
+            addFacilityLight(-20, 5.5, z, 0xfef08a, 0.65, 18);
+            addFacilityLight(20, 5.5, z, 0x7dd3fc, 0.7, 18);
+        }
+        const pipeLong = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.25, 48, 8), matPipe);
+        pipeLong.rotation.x = Math.PI / 2;
+        pipeLong.position.set(-5.2, 5.1, -36);
+        scene.add(pipeLong);
+
+        // Mine Tunnel Sign inside East Facility
+        const msc = document.createElement('canvas');
+        msc.width = 512; msc.height = 128;
+        const msx = msc.getContext('2d');
+        msx.fillStyle = '#1c1917'; msx.fillRect(0, 0, 512, 128);
+        msx.fillStyle = '#e879f9'; msx.font = 'bold 46px sans-serif';
+        msx.textAlign = 'center'; msx.fillText('GEM MINE →', 256, 78);
+        const mineSign = new THREE.Mesh(
+            new THREE.PlaneGeometry(4.2, 1.05),
+            new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(msc) })
+        );
+        mineSign.rotation.y = -Math.PI / 2;
+        mineSign.position.set(31.4, 4.4, -34);
+        scene.add(mineSign);
+
+        // --- GEM MINE CAVERN (x: 32..60, z: -48..-20) ---
+        const mineFloor = new THREE.Mesh(new THREE.PlaneGeometry(28, 28), matRock);
+        mineFloor.rotation.x = -Math.PI / 2;
+        mineFloor.position.set(46, 0, -34);
+        mineFloor.receiveShadow = true;
+        scene.add(mineFloor);
+        surfaceZones.push({ minX: 32, maxX: 60, minZ: -48, maxZ: -20, type: 'rock' });
+
+        const mineCeil = new THREE.Mesh(new THREE.PlaneGeometry(28, 28), matRock);
+        mineCeil.rotation.x = Math.PI / 2;
+        mineCeil.position.set(46, 6, -34);
+        scene.add(mineCeil);
+
+        addBoxWall(60, 3, -34, 1, 6, 28, matRock);
+        addBoxWall(46, 3, -48, 28, 6, 1, matRock);
+        addBoxWall(46, 3, -20, 28, 6, 1, matRock);
+        addFacilityLight(44, 5.2, -34, 0xf59e0b, 1.1, 26);
+        addFacilityLight(54, 5.2, -26, 0xe879f9, 0.85, 22);
+        addFacilityLight(54, 5.2, -42, 0x38bdf8, 0.85, 22);
+
+        // Gem Nodes
+        const gemColors = [0xef4444, 0x38bdf8, 0x10b981, 0xc084fc];
+        const gemNodes = [];
+        [
+            [38, -26], [42, -42], [46, -24], [48, -36], [52, -43],
+            [56, -34], [55, -25], [40, -31], [50, -28], [56, -41]
+        ].forEach(([gx, gz], idx) => {
+            const color = gemColors[idx % gemColors.length];
+            const rockBase = new THREE.Mesh(new THREE.DodecahedronGeometry(0.95, 0), matRock);
+            rockBase.position.set(gx, 0.55, gz);
+            scene.add(rockBase);
+
+            const crystal = new THREE.Mesh(
+                new THREE.OctahedronGeometry(0.52, 0),
+                new THREE.MeshStandardMaterial({
+                    color, emissive: color, emissiveIntensity: 0.75,
+                    roughness: 0.15, metalness: 0.25
+                })
+            );
+            crystal.position.set(gx, 1.25, gz);
+            scene.add(crystal);
+
+            const node = {
+                crystal,
+                pos: new THREE.Vector3(gx, 1.25, gz),
+                respawnAt: 0,
+                available: true
+            };
+            gemNodes.push(node);
+
+            interactables.push({
+                pos: node.pos,
+                radius: 3.1,
+                label: '[Click / E] Mine Gem',
+                isGem: true,
+                node,
+                action: () => mineGemNode(node)
+            });
+        });
+
+        function mineGemNode(node) {
+            if (!node.available) return;
+            if (!state.hasPickaxe) {
+                showToast('Grab the Pickaxe next to the PC in the Lobby first!');
+                return;
+            }
+            if (state.gems >= state.maxGems) {
+                showToast(`Bag full (${state.gems}/${state.maxGems})! Sell gems to Bob in the Lobby.`);
+                return;
+            }
+            state.pickaxeSwing = 1.0;
+            playPickaxeClink();
+
+            // XB10 anomaly chance: gem vanishes after being mined!
+            if (state.anomalyMode && Math.random() < 0.22) {
+                node.available = false;
+                node.crystal.visible = false;
+                node.respawnAt = performance.now() + 18000;
+                playAnomalyGlitch();
+                showToast('...The gem vanished into thin air.');
+                return;
+            }
+
+            node.available = false;
+            node.crystal.visible = false;
+            node.respawnAt = performance.now() + 16000;
+            state.gems += 1;
+            playGemChime();
+            updateHUD();
+            showToast(`Mined 1 Gem! (${state.gems}/${state.maxGems})`);
+        }
+
+        // ============================================================
+        // 6. PLAYER GORILLA HANDS, PICKAXE, HAT & BAG
+        // ============================================================
+        const handMat = new THREE.MeshStandardMaterial({ color: state.playerColor, roughness: 0.72 });
+        const leftHandGroup = new THREE.Group();
+        const rightHandGroup = new THREE.Group();
+
+        function createFirstPersonArm(isLeft) {
+            const g = new THREE.Group();
+            const arm = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.16, 0.56), handMat);
+            arm.position.set(0, -0.05, -0.2);
+            const palm = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.14, 0.2), handMat);
+            palm.position.set(0, -0.05, -0.52);
+            g.add(arm, palm);
+            g.position.set(isLeft ? -0.34 : 0.34, -0.3, -0.18);
+            return g;
+        }
+        leftHandGroup.add(createFirstPersonArm(true));
+        rightHandGroup.add(createFirstPersonArm(false));
+        camera.add(leftHandGroup);
+        camera.add(rightHandGroup);
+
+        const heldPickaxe = buildPickaxeMesh();
+        heldPickaxe.position.set(0.34, -0.22, -0.72);
+        heldPickaxe.rotation.set(0.4, 0.2, 0.15);
+        heldPickaxe.visible = false;
+        camera.add(heldPickaxe);
+
+        // Blue plastic bag visual attached to player lower-right side
+        const blueBagMesh = new THREE.Mesh(
+            new THREE.BoxGeometry(0.28, 0.34, 0.18),
+            new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.35 })
+        );
+        blueBagMesh.position.set(-0.44, -0.45, -0.35);
+        blueBagMesh.visible = false;
+        camera.add(blueBagMesh);
+
+        // ============================================================
+        // 7. 2 WANDERING MONSTERS (AI)
+        // ============================================================
+        const patrolWaypoints = [
+            new THREE.Vector3(-18, 0, -22),
+            new THREE.Vector3(0, 0, -32),
+            new THREE.Vector3(18, 0, -22),
+            new THREE.Vector3(-22, 0, -48),
+            new THREE.Vector3(0, 0, -54),
+            new THREE.Vector3(22, 0, -48),
+            new THREE.Vector3(44, 0, -34),
+            new THREE.Vector3(52, 0, -28)
+        ];
+
+        function createMonsterMesh(eyeColor) {
+            const g = new THREE.Group();
+            const bodyMat = new THREE.MeshStandardMaterial({ color: 0x111116, roughness: 0.9 });
+            const eyeMat = new THREE.MeshBasicMaterial({ color: eyeColor });
+
+            const torso = new THREE.Mesh(new THREE.BoxGeometry(0.95, 1.85, 0.65), bodyMat);
+            torso.position.y = 1.65;
+            torso.rotation.x = 0.2;
+            g.add(torso);
+
+            const head = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.65, 0.65), bodyMat);
+            head.position.set(0, 2.75, 0.2);
+            g.add(head);
+
+            const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.08, 8, 8), eyeMat);
+            eyeL.position.set(-0.16, 2.8, 0.52);
+            const eyeR = eyeL.clone();
+            eyeR.position.x = 0.16;
+            g.add(eyeL, eyeR);
+
+            const armL = new THREE.Mesh(new THREE.BoxGeometry(0.24, 1.75, 0.24), bodyMat);
+            armL.position.set(-0.68, 1.45, 0.2);
+            const armR = armL.clone();
+            armR.position.x = 0.68;
+            g.add(armL, armR);
+
+            return { group: g, eyeMat, armL, armR };
+        }
+
+        const monsters = [
+            {
+                ...createMonsterMesh(0xfacc15),
+                target: patrolWaypoints[0].clone(),
+                state: 'wander',
+                loseSightTimer: 0,
+                speedWander: 3.1,
+                speedChase: 6.2
+            },
+            {
+                ...createMonsterMesh(0xfacc15),
+                target: patrolWaypoints[4].clone(),
+                state: 'wander',
+                loseSightTimer: 0,
+                speedWander: 2.9,
+                speedChase: 5.9
+            }
+        ];
+        monsters[0].group.position.set(-20, 0, -45);
+        monsters[1].group.position.set(20, 0, -50);
+        monsters.forEach(m => scene.add(m.group));
+
+        // --- XB10 ANOMALY: Pitch-Black Shadow Gorilla (NO nametag) ---
+        const shadowGorilla = createGorillaModel('#050507', null);
+        shadowGorilla.visible = false;
+        scene.add(shadowGorilla);
+        let shadowTimer = 0;
+
+        // ============================================================
+        // 8. INPUT, MOVEMENT & INTERACTION
+        // ============================================================
+        const keys = {};
+        let yaw = 0;
+        let pitch = 0;
+        const velocity = new THREE.Vector3();
+        let onGround = true;
+
+        window.addEventListener('keydown', e => {
+            keys[e.code] = true;
+            if (e.code === 'KeyE' && state.started && !state.modalOpen) tryInteract();
+            if (e.code === 'Escape' && state.modalOpen) closeAllModals();
+        });
+        window.addEventListener('keyup', e => { keys[e.code] = false; });
+
+        window.addEventListener('mousemove', e => {
+            if (!state.pointerLocked || state.modalOpen || state.vrActive) return;
+            yaw -= e.movementX * 0.0023;
+            pitch = Math.max(-1.35, Math.min(1.35, pitch - e.movementY * 0.0023));
+        });
+
+        window.addEventListener('mousedown', e => {
+            if (!state.started || state.modalOpen || state.vrActive) return;
+            initAudio();
+            if (!state.pointerLocked) {
+                canvas.requestPointerLock && canvas.requestPointerLock();
+                return;
+            }
+            if (e.button === 0) {
+                if (state.hasPickaxe) state.pickaxeSwing = 1.0;
+                tryInteract();
+            }
+        });
+
+        document.addEventListener('pointerlockchange', () => {
+            state.pointerLocked = document.pointerLockElement === canvas;
+        });
+
+        function getNearestInteractable() {
+            const pPos = playerRig.position.clone().add(new THREE.Vector3(0, 1.3, 0));
+            let best = null;
+            let bestDist = Infinity;
+            for (const it of interactables) {
+                if (it.active === false) continue;
+                if (it.isGem && !it.node.available) continue;
+                const d = pPos.distanceTo(it.pos);
+                if (d < it.radius && d < bestDist) {
+                    bestDist = d;
+                    best = it;
+                }
+            }
+            return best;
+        }
+
+        function tryInteract() {
+            const it = getNearestInteractable();
+            if (it && it.action) it.action();
+        }
+
+        function resolveCollisions(pos, radius = 0.55) {
+            for (const c of colliders) {
+                const closestX = Math.max(c.minX, Math.min(pos.x, c.maxX));
+                const closestZ = Math.max(c.minZ, Math.min(pos.z, c.maxZ));
+                const dx = pos.x - closestX;
+                const dz = pos.z - closestZ;
+                const distSq = dx * dx + dz * dz;
+                if (distSq < radius * radius) {
+                    const dist = Math.sqrt(distSq) || 0.001;
+                    const push = radius - dist;
+                    pos.x += (dx / dist) * push;
+                    pos.z += (dz / dist) * push;
+                }
+            }
+        }
+
+        function detectSurface(x, z) {
+            for (const sz of surfaceZones) {
+                if (x >= sz.minX && x <= sz.maxX && z >= sz.minZ && z <= sz.maxZ) return sz.type;
+            }
+            return 'concrete';
+        }
+
+        // ============================================================
+        // 9. UI MODALS & HELPERS
+        // ============================================================
+        const toastEl = document.getElementById('toast');
+        let toastTimer = null;
+        function showToast(msg) {
+            toastEl.textContent = msg;
+            toastEl.style.opacity = '1';
+            toastEl.style.transform = 'translate(-50%, 0)';
+            clearTimeout(toastTimer);
+            toastTimer = setTimeout(() => {
+                toastEl.style.opacity = '0';
+                toastEl.style.transform = 'translate(-50%, -8px)';
+            }, 3000);
+        }
+
+        function updateHUD() {
+            document.getElementById('hud-coins').textContent = state.coins;
+            document.getElementById('hud-gems').textContent = `${state.gems} / ${state.maxGems}`;
+            document.getElementById('hud-lobby').textContent = state.lobbyCode;
+            document.getElementById('hud-surface').textContent = state.surface.toUpperCase();
+        }
+
+        function closeAllModals() {
+            state.modalOpen = false;
+            document.getElementById('pc-modal').classList.add('hidden');
+            document.getElementById('pc-modal').classList.remove('flex');
+            document.getElementById('bob-modal').classList.add('hidden');
+            document.getElementById('bob-modal').classList.remove('flex');
+            document.getElementById('hat-modal').classList.add('hidden');
+            document.getElementById('hat-modal').classList.remove('flex');
+        }
+
+        function openModal(id) {
+            closeAllModals();
+            state.modalOpen = true;
+            if (document.pointerLockElement) document.exitPointerLock();
+            const el = document.getElementById(id);
+            el.classList.remove('hidden');
+            el.classList.add('flex');
+        }
+
+        function openPCModal() {
+            document.getElementById('pc-name-input').value = state.playerName;
+            document.getElementById('pc-color-picker').value = state.playerColor;
+            document.getElementById('pc-lobby-input').value = state.lobbyCode === 'PUBLIC' ? '' : state.lobbyCode;
+            openModal('pc-modal');
+        }
+
+        function openBobModal() {
+            document.getElementById('bob-gem-count').textContent = state.gems;
+            const bagBtn = document.getElementById('bob-bag-btn');
+            if (state.hasBag) {
+                bagBtn.textContent = 'OWNED';
+                bagBtn.disabled = true;
+                bagBtn.className = 'px-4 py-2 rounded-lg bg-slate-700 text-slate-400 font-bold text-xs';
+            }
+            openModal('bob-modal');
+        }
+
+        function openHatModal() {
+            const list = document.getElementById('hat-list');
+            list.innerHTML = '';
+            HATS.forEach(h => {
+                const owned = !!state.ownedHats[h.id];
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = `p-3.5 rounded-xl border text-left transition cursor-pointer ${owned ? 'bg-fuchsia-950/50 border-fuchsia-400/50' : 'bg-slate-900/75 border-white/15 hover:border-fuchsia-400'}`;
+                btn.innerHTML = `<div class="font-bold text-sm text-white">${h.name}</div><div class="text-xs mt-1 ${owned ? 'text-emerald-300' : 'text-amber-300'}">${owned ? (state.equippedHat === h.id ? 'EQUIPPED' : 'EQUIP') : '300 COINS'}</div>`;
+                btn.onclick = () => {
+                    if (owned) {
+                        state.equippedHat = h.id;
+                        showToast(`Equipped ${h.name}!`);
+                        openHatModal();
+                    } else if (state.coins >= h.price) {
+                        state.coins -= h.price;
+                        state.ownedHats[h.id] = true;
+                        state.equippedHat = h.id;
+                        playCoinSound();
+                        updateHUD();
+                        showToast(`Purchased & equipped ${h.name}!`);
+                        openHatModal();
+                    } else {
+                        showToast('Not enough coins! Need 300 coins.');
+                    }
+                };
+                list.appendChild(btn);
+            });
+            openModal('hat-modal');
+        }
+
+        // Populate PC Color Swatches
+        const swatchesWrap = document.getElementById('pc-color-swatches');
+        COLOR_SWATCHES.forEach(col => {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'w-7 h-7 rounded-lg border-2 border-white/30 hover:scale-110 transition cursor-pointer';
+            b.style.background = col;
+            b.onclick = () => {
+                state.playerColor = col;
+                handMat.color.set(col);
+                document.getElementById('pc-color-picker').value = col;
+                showToast('Avatar color updated!');
+            };
+            swatchesWrap.appendChild(b);
+        });
+
+        document.getElementById('pc-color-picker').addEventListener('input', e => {
+            state.playerColor = e.target.value;
+            handMat.color.set(e.target.value);
+        });
+        document.getElementById('pc-name-save').onclick = () => {
+            const val = document.getElementById('pc-name-input').value.trim();
+            if (val) state.playerName = val.toUpperCase();
+            showToast(`Name changed to ${state.playerName}`);
+        };
+        document.getElementById('pc-lobby-join').onclick = () => {
+            const code = document.getElementById('pc-lobby-input').value.trim().toUpperCase() || 'PUBLIC';
+            state.lobbyCode = code;
+            document.getElementById('pc-lobby-status').textContent = `Current: ${code}`;
+            if (code === 'XB10') {
+                state.anomalyMode = true;
+                state.nextAnomalyTime = performance.now() + 14000;
+                playAnomalyGlitch();
+                showToast('Lobby XB10 joined... Something feels off.');
+            } else {
+                state.anomalyMode = false;
+                shadowGorilla.visible = false;
+                showToast(`Joined private lobby: ${code}`);
+            }
+            updateHUD();
+        };
+        document.getElementById('pc-close').onclick = closeAllModals;
+        document.getElementById('bob-close').onclick = closeAllModals;
+        document.getElementById('hat-close').onclick = closeAllModals;
+
+        document.getElementById('bob-sell-btn').onclick = () => {
+            if (state.gems <= 0) {
+                showToast('No gems to sell!');
+                return;
+            }
+            const earned = state.gems * 10;
+            state.coins += earned;
+            state.gems = 0;
+            playCoinSound();
+            updateHUD();
+            document.getElementById('bob-gem-count').textContent = '0';
+            showToast(`Sold gems for ${earned} coins!`);
+        };
+
+        document.getElementById('bob-bag-btn').onclick = () => {
+            if (state.hasBag) return;
+            if (state.coins < 200) {
+                showToast('Need 200 coins for the Blue Plastic Bag!');
+                return;
+            }
+            state.coins -= 200;
+            state.hasBag = true;
+            state.maxGems = 20;
+            blueBagMesh.visible = true;
+            playCoinSound();
+            updateHUD();
+            showToast('Bought Blue Plastic Bag! Max gems: 20.');
+            openBobModal();
+        };
+
+        // Start button
+        document.getElementById('play-btn').onclick = () => {
+            initAudio();
+            state.started = true;
+            document.getElementById('start-overlay').classList.add('hidden');
+            document.getElementById('hud').classList.remove('hidden');
+            canvas.requestPointerLock && canvas.requestPointerLock();
+            updateHUD();
+        };
+
+        // WebXR VR Button
+        const vrBtn = document.getElementById('vr-btn');
+        vrBtn.onclick = async () => {
+            initAudio();
+            if (!navigator.xr) {
+                showToast('WebXR not supported on this browser. Use Desktop mode!');
+                return;
+            }
+            try {
+                const supported = await navigator.xr.isSessionSupported('immersive-vr');
+                if (!supported) {
+                    showToast('No VR headset detected. Playing in Desktop mode.');
+                    return;
+                }
+                const session = await navigator.xr.requestSession('immersive-vr', {
+                    optionalFeatures: ['local-floor', 'bounded-floor']
+                });
+                renderer.xr.setSession(session);
+                state.vrActive = true;
+                state.started = true;
+                document.getElementById('start-overlay').classList.add('hidden');
+                document.getElementById('hud').classList.remove('hidden');
+                document.getElementById('vr-btn-text').textContent = 'VR Active';
+            } catch (err) {
+                showToast('Could not start VR session.');
+            }
+        };
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        // ============================================================
+        // 10. MAIN GAME LOOP
+        // ============================================================
+        const clock = new THREE.Clock();
+
+        function triggerJumpscare() {
+            const ov = document.getElementById('jumpscare-overlay');
+            ov.classList.remove('jumpscare-active');
+            void ov.offsetWidth;
+            ov.classList.add('jumpscare-active');
+            playMonsterRoar();
+
+            // Respawn safely in lobby, drop unbanked gems
+            playerRig.position.set(0, 0, 4);
+            velocity.set(0, 0, 0);
+            state.gems = 0;
+            updateHUD();
+            showToast('A monster caught you! You dropped your unbanked gems.');
+            monsters.forEach(m => {
+                m.state = 'wander';
+                m.eyeMat.color.set(0xfacc15);
+            });
+        }
+
+        function updateAnomaly(now) {
+            if (!state.anomalyMode) return;
+            if (shadowGorilla.visible && now > shadowTimer) {
+                shadowGorilla.visible = false;
+            }
+            if (now > state.nextAnomalyTime) {
+                state.nextAnomalyTime = now + 15000 + Math.random() * 25000;
+                const roll = Math.random();
+                if (roll < 0.5) {
+                    // Spawn pitch-black Gorilla with NO nametag in a dark corner
+                    const spots = [
+                        [-11, -10], [11, -10], [-8, -22], [8, -22], [38, -30]
+                    ];
+                    const s = spots[Math.floor(Math.random() * spots.length)];
+                    shadowGorilla.position.set(s[0], 0, s[1]);
+                    shadowGorilla.lookAt(playerRig.position.x, 0, playerRig.position.z);
+                    shadowGorilla.visible = true;
+                    shadowTimer = now + 4500;
+                    playAnomalyGlitch();
+                } else {
+                    // Flicker overlay glitch
+                    const ao = document.getElementById('anomaly-overlay');
+                    ao.classList.remove('anomaly-flash');
+                    void ao.offsetWidth;
+                    ao.classList.add('anomaly-flash');
+                    playAnomalyGlitch();
+                }
+            }
+            if (shadowGorilla.visible && playerRig.position.distanceTo(shadowGorilla.position) < 6.5) {
+                shadowGorilla.visible = false;
+            }
+        }
+
+        function animate() {
+            const dt = Math.min(clock.getDelta(), 0.05);
+            const now = performance.now();
+
+            // Twinkle Christmas tree lights
+            for (let i = 0; i < treeLights.length; i++) {
+                treeLights[i].visible = Math.sin(now * 0.004 + i * 1.7) > -0.3;
+            }
+
+            // Rotate floating gems & handle respawn
+            for (const g of gemNodes) {
+                if (!g.available && now > g.respawnAt) {
+                    g.available = true;
+                    g.crystal.visible = true;
+                }
+                if (g.available) {
+                    g.crystal.rotation.y += dt * 1.4;
+                    g.crystal.position.y = 1.25 + Math.sin(now * 0.003 + g.pos.x) * 0.1;
+                }
+            }
+
+            // Flicker facility lights
+            for (const fl of facilityLights) {
+                const flick = Math.sin(now * 0.008 + fl.phase) > 0.94 ? 0.35 : 1.0;
+                fl.light.intensity = fl.base * flick;
+            }
+
+            if (state.started && !state.modalOpen) {
+                // Camera rotation (Desktop)
+                if (!state.vrActive) {
+                    camera.rotation.order = 'YXZ';
+                    camera.rotation.y = yaw;
+                    camera.rotation.x = pitch;
+                }
+
+                // Gorilla Tag-style arm-swing movement
+                const forward = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw));
+                const right = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
+                const moveDir = new THREE.Vector3();
+                if (keys['KeyW'] || keys['ArrowUp']) moveDir.add(forward);
+                if (keys['KeyS'] || keys['ArrowDown']) moveDir.sub(forward);
+                if (keys['KeyD'] || keys['ArrowRight']) moveDir.add(right);
+                if (keys['KeyA'] || keys['ArrowLeft']) moveDir.sub(right);
+
+                const moving = moveDir.lengthSq() > 0;
+                if (moving) {
+                    moveDir.normalize();
+                    const speed = 7.0;
+                    playerRig.position.x += moveDir.x * speed * dt;
+                    playerRig.position.z += moveDir.z * speed * dt;
+                    resolveCollisions(playerRig.position);
+
+                    // Arm swing & bobbing
+                    state.stepPhase += dt * 10.5;
+                    const s = Math.sin(state.stepPhase);
+                    leftHandGroup.position.z = -0.18 + s * 0.14;
+                    rightHandGroup.position.z = -0.18 - s * 0.14;
+                    leftHandGroup.position.y = -0.3 + Math.abs(Math.cos(state.stepPhase)) * 0.06;
+                    rightHandGroup.position.y = -0.3 + Math.abs(Math.sin(state.stepPhase)) * 0.06;
+
+                    const sign = s >= 0 ? 1 : -1;
+                    if (sign !== state.lastStepSign && onGround) {
+                        state.lastStepSign = sign;
+                        playFootstep(state.surface);
+                    }
+                } else {
+                    leftHandGroup.position.lerp(new THREE.Vector3(-0.34, -0.3, -0.18), 0.15);
+                    rightHandGroup.position.lerp(new THREE.Vector3(0.34, -0.3, -0.18), 0.15);
+                }
+
+                // Jump / Gorilla Vault
+                if (keys['Space'] && onGround) {
+                    velocity.y = 6.2;
+                    onGround = false;
+                    playFootstep(state.surface);
+                }
+                velocity.y -= 17.5 * dt;
+                playerRig.position.y += velocity.y * dt;
+                if (playerRig.position.y <= 0) {
+                    playerRig.position.y = 0;
+                    velocity.y = 0;
+                    onGround = true;
+                }
+
+                // Pickaxe swing animation
+                if (state.pickaxeSwing > 0) {
+                    state.pickaxeSwing = Math.max(0, state.pickaxeSwing - dt * 4.5);
+                    heldPickaxe.rotation.x = 0.4 + Math.sin(state.pickaxeSwing * Math.PI) * 1.1;
+                } else {
+                    heldPickaxe.rotation.x = 0.4;
+                }
+
+                // Surface & Safe Lobby check
+                const newSurf = detectSurface(playerRig.position.x, playerRig.position.z);
+                if (newSurf !== state.surface) {
+                    state.surface = newSurf;
+                    updateHUD();
+                }
+                state.inLobby = playerRig.position.z > LOBBY_MIN_Z;
+
+                // Update Interaction Prompt
+                const nearest = getNearestInteractable();
+                const ch = document.getElementById('crosshair');
+                const pr = document.getElementById('interact-prompt');
+                if (nearest) {
+                    ch.classList.add('active');
+                    pr.textContent = nearest.label;
+                    pr.style.opacity = '1';
+                } else {
+                    ch.classList.remove('active');
+                    pr.style.opacity = '0';
+                }
+
+                // Update Monsters AI
+                let anyChasing = false;
+                for (const m of monsters) {
+                    const mPos = m.group.position;
+                    const distToPlayer = mPos.distanceTo(playerRig.position);
+
+                    if (!state.inLobby && distToPlayer < 17) {
+                        if (m.state !== 'chase') {
+                            m.state = 'chase';
+                            m.eyeMat.color.set(0xff2222);
+                            playMonsterRoar();
+                        }
+                        m.loseSightTimer = 4.5;
+                    } else if (m.state === 'chase') {
+                        m.loseSightTimer -= dt;
+                        if (state.inLobby || m.loseSightTimer <= 0) {
+                            m.state = 'wander';
+                            m.eyeMat.color.set(0xfacc15);
+                        }
+                    }
+
+                    let goal = m.target;
+                    let spd = m.speedWander;
+                    if (m.state === 'chase' && !state.inLobby) {
+                        anyChasing = true;
+                        goal = playerRig.position;
+                        spd = m.speedChase;
+                        if (distToPlayer < 1.55) triggerJumpscare();
+                    } else if (mPos.distanceTo(m.target) < 2.2) {
+                        m.target = patrolWaypoints[Math.floor(Math.random() * patrolWaypoints.length)].clone();
+                    }
+
+                    const dir = new THREE.Vector3().subVectors(goal, mPos);
+                    dir.y = 0;
+                    if (dir.lengthSq() > 0.01) {
+                        dir.normalize();
+                        mPos.x += dir.x * spd * dt;
+                        mPos.z += dir.z * spd * dt;
+                        // Monsters can NEVER enter safe lobby
+                        if (mPos.z > LOBBY_MIN_Z - 1.2) mPos.z = LOBBY_MIN_Z - 1.2;
+                        m.group.lookAt(mPos.x + dir.x, 0, mPos.z + dir.z);
+                        const swing = Math.sin(now * 0.008 * (m.state === 'chase' ? 1.8 : 1.0)) * 0.45;
+                        m.armL.rotation.x = swing;
+                        m.armR.rotation.x = -swing;
+                    }
+                }
+                document.getElementById('chase-vignette').style.opacity = anyChasing ? '1' : '0';
+
+                // XB10 Anomalies
+                updateAnomaly(now);
+            }
+
+            renderer.render(scene, camera);
+        }
+
+        renderer.setAnimationLoop(animate);
+    })();
+    </script>
+</body>
+</html>
